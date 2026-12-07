@@ -1,9 +1,12 @@
 ---
 title: "Project Proposal: What Makes a Bird Strike Damaging?"
-author: "Leul Enquanhone"
-date: "November 14, 2026"
+author: "Anjali Bhusal"
+date: "December 2, 2026"
 output: pdf_document
 ---
+
+This project is adapted from the original wildlife
+strike project by Leul Enquanhone.
 
 ```{r setup, include = FALSE}
 knitr::opts_chunk$set(
@@ -17,22 +20,33 @@ library(tidyverse)
 wildlife <- read_rds("../data/wildlife_clean.rds")
 ```
 
+
 ## Section 1 - Introduction
 
-When a commercial jet hits a bird, most of the time nothing happens to the plane. Sometimes, though, the strike damages an engine, a windshield, or a wing. The general question for this project is: **what makes a bird strike more likely to damage the aircraft?** In particular, I want to know whether it matters more how *high* the plane is or how *fast* it is going when the strike happens. My guess is that speed matters more, since the energy of an impact grows with the square of speed, and planes that are higher up are usually also flying faster.
+Bird strikes occur when an aircraft comes into contact with a bird during flight, takeoff, or landing. While many bird strikes do not cause damage, some can damage important parts of an aircraft. The purpose of this project is to understand which factors make a bird strike more likely to cause damage.
 
-The data come from the FAA Wildlife Strike Database. Pilots, airlines, and airports report wildlife strikes to the FAA, and the reports are mostly voluntary. I am using the version that was shared through TidyTuesday (July 23, 2019), which only includes strikes for the four largest US airlines (American, Delta, Southwest, and United) from 1990 to 2018.
+My main research question is: **Does aircraft speed or altitude have a greater effect on the likelihood of damage from a bird strike?** I predict that speed will have a stronger relationship with damage because a faster aircraft experiences a greater impact when it hits a bird.
 
-Each case is one reported strike. The original file has 56,978 cases and 21 variables. I dropped two ID columns (`airport_id` and `species_id`) because they repeat the airport and species names, which leaves 19 variables. These include categorical variables (airline, aircraft type, species, damage level, phase of flight, time of day, sky and precipitation), discrete numerical variables (number of engines, incident month and year), and continuous numerical variables (height and speed at impact, and inflation-adjusted repair cost).
+The dataset comes from the FAA Wildlife Strike Database and was shared through TidyTuesday on July 23, 2019. It includes reported wildlife strikes from American Airlines, Delta, Southwest, and United Airlines between 1990 and 2018. Each observation represents one reported wildlife strike.
+
 
 ## Section 2 - Data
 
-The raw data are in `data/wildlife_impacts.csv`. The script `R/clean-data.R` removes the `r 56978 - nrow(wildlife)` strikes with no damage information and adds a few new variables:
+The original dataset contains 56,978 reported wildlife strikes. After removing observations with missing damage information, the cleaned dataset contains 52,654 observations and 23 variables.
 
-- `damaged`: "Yes" if the damage level was minor, uncertain, or substantial, and "No" if there was no damage
-- `phase`: phase of flight with the inconsistent capitalization fixed (for example "APPROACH" and "Approach"), keeping the five main phases
-- `height_bin`: height at impact grouped into five bins
-- `bird_size`: small, medium, or large, taken from species labels like "Unknown bird - small"
+The main variables used in this project are:
+
+- `damaged`: Whether the aircraft experienced damage (Yes or No).
+- `speed`: The speed of the aircraft at the time of impact, measured in knots.
+- `height`: The altitude of the aircraft at the time of impact, measured in feet.
+- `phase`: The stage of flight when the strike occurred.
+- `height_bin`: Aircraft altitude divided into different height groups.
+- `bird_size`: The size of the bird, categorized as small, medium, or large.
+- `time_of_day`: The time category when the strike occurred.
+
+The provided data-cleaning script removes observations with missing damage information, fixes inconsistent flight phase labels, and creates new variables to make the analysis easier.
+
+One limitation of this dataset is that some observations have missing information, especially for speed and altitude. This may affect the number of observations available for the analysis.
 
 ```{r glimpse}
 glimpse(wildlife, width = 85)
@@ -40,9 +54,9 @@ glimpse(wildlife, width = 85)
 
 ## Section 3 - Data analysis plan
 
-**Variables.** The response variable is `damaged` (Yes/No). The main explanatory variables are `speed` (knots) and `height` (feet). I will also look at `phase`, `time_of_day`, and `bird_size`.
+**Variables.** The response variable for this project is `damaged`, which identifies whether a bird strike caused damage. The main explanatory variables are aircraft speed and altitude. I will also examine flight phase, bird size, and time of day to see whether they are related to aircraft damage.
 
-**Preliminary exploration.** Overall, about `r round(100 * mean(wildlife$damaged == "Yes"), 1)`% of strikes caused damage.
+**Preliminary exploration.** I will first examine the overall percentage of bird strikes that caused damage. Based on the cleaned dataset, approximately 7.6% of reported strikes resulted in aircraft damage, while 92.4% did not.
 
 ```{r damage-overall}
 wildlife %>%
@@ -50,7 +64,7 @@ wildlife %>%
   mutate(prop = n / sum(n))
 ```
 
-A lot of the height and speed values are missing, so any model with both of them will only use part of the data.
+Some observations have missing values. Approximately 31.2% of altitude values, 50% of speed values, and 21.8% of flight phase values are missing. These missing values need to be considered when performing the analysis.
 
 ```{r missing}
 wildlife %>%
@@ -61,7 +75,7 @@ wildlife %>%
   )
 ```
 
-Strikes that happen higher up are more likely to cause damage:
+The following bar graph compares the percentage of damaging bird strikes across different altitude groups. The graph shows that reported strikes at higher altitudes have a higher percentage of damage.
 
 ```{r height-plot}
 wildlife %>%
@@ -77,7 +91,34 @@ wildlife %>%
   )
 ```
 
-But height and speed go together. Planes on the ground (take-off run and landing roll) are slower, and planes in descent are both very high and very fast:
+The following graph compares aircraft speed with the percentage of bird strikes that caused damage.
+
+```{r speed-plot}
+wildlife %>%
+  filter(!is.na(speed)) %>%
+  mutate(speed_range = cut(
+    speed,
+    breaks = c(-Inf, 100, 150, 200, 250, Inf),
+    labels = c("0-100", "101-150", "151-200",
+               "201-250", "Over 250")
+  )) %>%
+  group_by(speed_range) %>%
+  summarise(rate = mean(damaged == "Yes")) %>%
+  ggplot(aes(x = speed_range, y = rate)) +
+  geom_col(fill = "darkgreen") +
+  scale_y_continuous(labels = scales::percent) +
+  labs(
+    title = "Damage Rate by Aircraft Speed",
+    x = "Speed (knots)",
+    y = "Strikes with damage"
+  ) +
+  theme_minimal()
+```
+The graph shows that bird strikes are generally more likely to cause damage when aircraft are traveling at higher speeds. Aircraft traveling over 250 knots have the highest damage rate at approximately 23%. This supports my initial hypothesis that speed may be an important factor in aircraft damage. However, further analysis using logistic regression is needed to determine whether speed has a stronger relationship with damage than altitude.
+
+
+
+Aircraft speed and altitude are related because aircraft generally travel at different speeds during different stages of flight. I will compare the median speed, median altitude, and damage rate for each flight phase to better understand this relationship.
 
 ```{r phase-height-speed}
 wildlife %>%
@@ -91,10 +132,8 @@ wildlife %>%
   )
 ```
 
-So the height plot above could really be showing a speed effect. This is the main thing I want to untangle.
+**Methods.** I will use summary tables and bar graphs to compare damage rates based on aircraft speed, altitude, flight phase, and bird size. I will also use logistic regression to examine the relationship between speed, altitude, and the likelihood of aircraft damage. Logistic regression is appropriate because the response variable has two possible outcomes: Yes or No.
 
-**Methods.** First I will compare damage rates across groups with summary tables and bar plots (by height bin, speed range, phase of flight, and bird size). Then I will fit a logistic regression with `damaged` as the response and `height` and `speed` as predictors, and later add `time_of_day`. I will report the results as odds ratios with confidence intervals.
+**Hypothesis.** I expect aircraft speed to have a stronger relationship with damage than altitude. If speed remains associated with damage after accounting for altitude, while altitude has little association after accounting for speed, this would support my hypothesis.
 
-**What would support my hypothesis.** If speed matters more than height, then in the model with both predictors the odds ratio for speed should be above 1 with a confidence interval that does not include 1, while the odds ratio for height should be close to 1 once speed is accounted for.
-
-**Data quality.** Reporting is voluntary and changed a lot over time. The number of reports per year went up from a few hundred in the early 1990s to almost 4,000 in 2018, while the share of strikes with damage went down. This probably means that more minor strikes were being reported later on, not that strikes became less dangerous. I will keep this in mind when interpreting the results.
+**Data quality.** One limitation is that wildlife strike reporting is voluntary, and reporting practices have changed over time. Some observations also have missing information. Therefore, the results can help identify relationships between variables but cannot prove that a particular variable directly causes aircraft damage.
