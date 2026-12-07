@@ -1,0 +1,269 @@
+
+---
+title: "Extra Credit: ROC and AUC Analysis"
+author: "Anjali Bhusal"
+date: "December 6, 2026"
+output: pdf_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo = TRUE,
+  message = FALSE,
+  warning = FALSE,
+  fig.width = 7,
+  fig.height = 5
+)
+
+library(tidyverse)
+library(pROC)
+```
+
+## Introduction
+
+For my new statistical method, I am introducing
+Receiver Operating Characteristic (ROC) curves
+and Area Under the Curve (AUC).
+
+The purpose of this analysis is to compare how
+well aircraft speed and altitude predict whether
+a bird strike causes aircraft damage.
+
+## Load Data
+
+```{r load-data}
+wildlife <- read_rds("../data/wildlife_clean.rds")
+
+glimpse(wildlife)
+```
+
+## Data Preparation
+
+Observations with missing speed, altitude, or
+damage information are removed so that all models
+can be compared using the same observations.
+
+```{r prepare-data}
+model_data <- wildlife %>%
+  filter(
+    !is.na(speed),
+    !is.na(height),
+    !is.na(damaged)
+  ) %>%
+  mutate(
+    damage_binary = ifelse(damaged == "Yes", 1, 0)
+  )
+
+dim(model_data)
+```
+
+## Training and Testing Data
+
+I will use 80% of the data to train the models
+and 20% to test their predictive performance.
+
+```{r split-data}
+set.seed(123)
+
+train_index <- sample(
+  seq_len(nrow(model_data)),
+  size = 0.8 * nrow(model_data)
+)
+
+train_data <- model_data[train_index, ]
+test_data <- model_data[-train_index, ]
+
+dim(train_data)
+dim(test_data)
+```
+
+## Logistic Regression Models
+
+Three logistic regression models will be used
+to compare aircraft speed, altitude, and both
+variables together.
+
+```{r build-models}
+model_speed <- glm(
+  damage_binary ~ speed,
+  data = train_data,
+  family = binomial
+)
+
+model_height <- glm(
+  damage_binary ~ height,
+  data = train_data,
+  family = binomial
+)
+
+model_both <- glm(
+  damage_binary ~ speed + height,
+  data = train_data,
+  family = binomial
+)
+
+summary(model_both)
+```
+
+## Model Predictions
+
+The three models are used to predict the
+probability of aircraft damage using the
+testing dataset.
+
+```{r predictions}
+test_data$pred_speed <- predict(
+  model_speed,
+  newdata = test_data,
+  type = "response"
+)
+
+test_data$pred_height <- predict(
+  model_height,
+  newdata = test_data,
+  type = "response"
+)
+
+test_data$pred_both <- predict(
+  model_both,
+  newdata = test_data,
+  type = "response"
+)
+
+head(test_data[, c("damage_binary",
+                  "pred_speed",
+                  "pred_height",
+                  "pred_both")])
+```
+
+## New Statistical Method: ROC and AUC
+
+An ROC curve measures how well a model
+distinguishes between damaging and
+non-damaging bird strikes.
+
+AUC summarizes the predictive performance
+of a model. Higher AUC values indicate
+better ability to distinguish between
+the two outcomes.
+
+```{r roc-analysis}
+roc_speed <- roc(
+  test_data$damage_binary,
+  test_data$pred_speed,
+  levels = c(0, 1),
+  direction = "<"
+)
+
+roc_height <- roc(
+  test_data$damage_binary,
+  test_data$pred_height,
+  levels = c(0, 1),
+  direction = "<"
+)
+
+roc_both <- roc(
+  test_data$damage_binary,
+  test_data$pred_both,
+  levels = c(0, 1),
+  direction = "<"
+)
+
+auc_results <- tibble(
+  Model = c("Speed Only",
+            "Altitude Only",
+            "Speed and Altitude"),
+  AUC = c(
+    as.numeric(auc(roc_speed)),
+    as.numeric(auc(roc_height)),
+    as.numeric(auc(roc_both))
+  )
+)
+
+auc_results
+```
+
+## ROC Curve Comparison
+
+```{r roc-plot}
+ggroc(
+  list(
+    "Speed Only" = roc_speed,
+    "Altitude Only" = roc_height,
+    "Speed and Altitude" = roc_both
+  ),
+  legacy.axes = TRUE,
+  linewidth = 1.2
+) +
+  geom_abline(
+    intercept = 0,
+    slope = 1,
+    linetype = "dashed",
+    color = "gray"
+  ) +
+  scale_color_manual(
+    values = c("darkgreen", "steelblue", "red")
+  ) +
+  labs(
+    title = "ROC Curve Comparison",
+    subtitle = "Predicting Aircraft Damage",
+    x = "False Positive Rate",
+    y = "True Positive Rate",
+    color = "Model"
+  ) +
+  theme_minimal() +
+  theme(legend.position = "bottom")
+```
+
+## Interpretation of Results
+
+The speed-only model produced an AUC of 0.586,
+while the altitude-only model produced an AUC
+of 0.563. The model that included both speed
+and altitude also produced an AUC of 0.586
+when rounded to three decimal places.
+
+These results suggest that aircraft speed is
+a better predictor of bird strike damage than
+altitude. Adding altitude to the speed model
+does not noticeably improve its predictive
+performance.
+
+However, all three AUC values are relatively
+close to 0.5, meaning that the models have
+limited predictive ability. Other factors,
+such as bird size and flight phase, may help
+improve the models.
+
+## Why This Statistical Method Works
+
+An ROC curve compares the true positive rate
+and false positive rate at different prediction
+thresholds. AUC summarizes the model's ability
+to distinguish between damaging and
+non-damaging bird strikes.
+
+An AUC of 0.5 represents random guessing,
+while an AUC of 1 represents perfect
+discrimination.
+
+Using a separate testing dataset allows me
+to evaluate the models on observations that
+were not used during training.
+
+## Conclusion
+
+The ROC and AUC analysis supports my original
+hypothesis that aircraft speed is a better
+predictor of bird strike damage than altitude
+in this dataset.
+
+Although speed performs better, neither speed
+nor altitude alone provides strong predictive
+performance. Future analysis could include
+additional variables to improve the models.
+
+This analysis introduces ROC curves and AUC
+as a new statistical method for evaluating
+and comparing predictive models.
+
