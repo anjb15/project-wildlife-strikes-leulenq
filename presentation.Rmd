@@ -1,14 +1,15 @@
 ---
 title: "What Makes a Bird Strike Damaging?"
-subtitle: "Height vs. speed in FAA wildlife strike reports"
-author: "Leul Enquanhone"
-date: "STA 305 | November 16, 2026"
+subtitle: "Aircraft Speed vs. Altitude"
+author: "Anjali Bhusal"
+date: "STA 305 | December 6, 2026"
 output:
   beamer_presentation:
     theme: "default"
     colortheme: "dolphin"
     fonttheme: "default"
 ---
+
 
 ```{r setup, include = FALSE}
 knitr::opts_chunk$set(
@@ -17,6 +18,7 @@ knitr::opts_chunk$set(
 )
 library(tidyverse)
 library(broom)
+library(pROC)
 
 wildlife <- read_rds("data/wildlife_clean.rds")
 
@@ -45,13 +47,19 @@ or_s <- or_both %>% filter(term == "speed_10")
 
 Why this dataset: I am interested in aviation safety, and bird strikes are one of the most common risks to aircraft.
 
-## Initial questions
+## Research Question and Hypothesis
 
-- When a plane hits a bird, what decides whether the plane gets damaged?
-- Does it matter how high the plane is?
-- Does it matter which phase of flight it is in (take-off, climb, approach, ...)?
+**Research question:**
 
-My guess going in: strikes higher up are worse, because planes are flying faster and birds up there may be bigger.
+Does aircraft speed or altitude better predict
+the likelihood of aircraft damage from a bird strike?
+
+**Hypothesis:**
+
+- Aircraft speed will be a better predictor than altitude.
+- Faster aircraft experience greater impact when hitting a bird.
+- Altitude may appear important because speed and altitude are related.
+
 
 ## Data preparation
 
@@ -93,6 +101,30 @@ wildlife %>%
     x = "Height at impact", y = "Strikes with damage"
   )
 ```
+
+## Damage Rate by Aircraft Speed
+
+```{r speed-plot}
+wildlife %>%
+  filter(!is.na(speed)) %>%
+  mutate(speed_range = cut(
+    speed,
+    breaks = c(-Inf, 100, 150, 200, 250, Inf),
+    labels = c("0-100", "101-150", "151-200",
+               "201-250", "Over 250")
+  )) %>%
+  group_by(speed_range) %>%
+  summarise(rate = mean(damaged == "Yes")) %>%
+  ggplot(aes(x = speed_range, y = rate)) +
+  geom_col(fill = "darkgreen") +
+  scale_y_continuous(labels = scales::percent) +
+  labs(
+    x = "Speed (knots)",
+    y = "Strikes with damage"
+  ) +
+  theme_minimal()
+```
+
 
 ## ...but height and speed go together
 
@@ -190,14 +222,200 @@ wildlife %>%
 - About half the strikes are missing height or speed
 - Results are associations, not causes
 
+## New Statistical Method: ROC and AUC
+
+**Extra Credit: New Statistical Method**
+
+- ROC stands for Receiver Operating Characteristic.
+- AUC stands for Area Under the Curve.
+- ROC compares true positive and false positive rates.
+- AUC measures how well a model distinguishes between
+  damaging and non-damaging bird strikes.
+- AUC = 0.5: Random guessing.
+- AUC = 1.0: Perfect discrimination.
+
+I use this method to compare three logistic regression models.
+
+## How ROC and AUC Work
+
+- True positive rate: Percentage of damaging strikes
+  correctly identified.
+- False positive rate: Percentage of non-damaging strikes
+  incorrectly identified as damaging.
+- ROC compares these rates at different prediction thresholds.
+- A higher AUC indicates better predictive discrimination.
+
+The dataset was divided into:
+
+- Training data (80%): 20,804 observations.
+- Testing data (20%): 5,201 observations.
+
+Testing on unseen data helps evaluate model performance.
+
+## Implementation in R
+
+```{r roc-prepare, include=FALSE}
+roc_data <- wildlife %>%
+  filter(
+    !is.na(speed),
+    !is.na(height),
+    !is.na(damaged)
+  ) %>%
+  mutate(
+    damage_binary = ifelse(damaged == "Yes", 1, 0)
+  )
+
+set.seed(123)
+
+train_index <- sample(
+  seq_len(nrow(roc_data)),
+  size = 0.8 * nrow(roc_data)
+)
+
+train_data <- roc_data[train_index, ]
+test_data <- roc_data[-train_index, ]
+
+model_speed <- glm(
+  damage_binary ~ speed,
+  data = train_data,
+  family = binomial
+)
+
+model_height <- glm(
+  damage_binary ~ height,
+  data = train_data,
+  family = binomial
+)
+
+model_both <- glm(
+  damage_binary ~ speed + height,
+  data = train_data,
+  family = binomial
+)
+
+test_data$pred_speed <- predict(
+  model_speed, newdata = test_data,
+  type = "response"
+)
+
+test_data$pred_height <- predict(
+  model_height, newdata = test_data,
+  type = "response"
+)
+
+test_data$pred_both <- predict(
+  model_both, newdata = test_data,
+  type = "response"
+)
+
+roc_height <- roc(
+  test_data$damage_binary,
+  test_data$pred_height,
+  levels = c(0, 1),
+  direction = "<"
+)
+
+roc_both <- roc(
+  test_data$damage_binary,
+  test_data$pred_both,
+  levels = c(0, 1),
+  direction = "<"
+)
+```
+
+Example using the pROC package:
+
+```{r roc-example, echo=TRUE}
+roc_speed <- roc(
+  test_data$damage_binary,
+  test_data$pred_speed,
+  levels = c(0, 1),
+  direction = "<"
+)
+
+auc(roc_speed)
+```
+
+The same method is applied to all three models.
+
+## ROC Curve Comparison
+
+```{r roc-comparison}
+ggroc(
+  list(
+    "Speed Only" = roc_speed,
+    "Altitude Only" = roc_height,
+    "Speed and Altitude" = roc_both
+  ),
+  legacy.axes = TRUE,
+  linewidth = 1.2
+) +
+  geom_abline(
+    intercept = 0,
+    slope = 1,
+    linetype = "dashed",
+    color = "gray"
+  ) +
+  scale_color_manual(
+    values = c(
+      "Speed Only" = "darkgreen",
+      "Altitude Only" = "steelblue",
+      "Speed and Altitude" = "red"
+    )
+  ) +
+  labs(
+    x = "False Positive Rate",
+    y = "True Positive Rate",
+    color = "Model"
+  ) +
+  theme_minimal() +
+  theme(legend.position = "bottom")
+```
+
+## AUC Results and Interpretation
+
+```{r auc-comparison}
+tibble(
+  Model = c(
+    "Speed Only",
+    "Altitude Only",
+    "Speed and Altitude"
+  ),
+  AUC = round(c(
+    as.numeric(auc(roc_speed)),
+    as.numeric(auc(roc_height)),
+    as.numeric(auc(roc_both))
+  ), 3)
+) %>%
+  knitr::kable()
+```
+
+- Speed performed better than altitude.
+- Adding altitude did not noticeably improve prediction.
+- All three models have limited predictive ability.
+- The results support my initial hypothesis.
+
 ## Conclusion
 
-- About `r round(100 * mean(wildlife$damaged == "Yes"), 1)`% of reported strikes damaged the aircraft
-- Strikes higher up look more damaging, but that is mostly because planes up there are faster
-- After accounting for speed, height does not matter; speed does
-- Bird size is the other big factor: large birds cause damage about `r wildlife %>% filter(!is.na(bird_size)) %>% group_by(bird_size) %>% summarise(rate = mean(damaged == "Yes")) %>% summarise(round(max(rate) / min(rate))) %>% pull()` times as often as small birds
+- Approximately 7.6% of reported strikes caused damage.
+- Speed showed a stronger association with aircraft
+  damage than altitude.
+- Altitude showed little association after accounting
+  for speed.
+- Bird size is also associated with aircraft damage.
+- ROC and AUC analysis showed that speed performed
+  better than altitude on the testing dataset.
+- Overall predictive performance was limited.
 
-Next step: add bird size to the model, using strikes where the bird size was recorded.
+**Future work:** Include bird size and flight phase
+to potentially improve prediction.
+
+## Acknowledgments
+
+- Original wildlife strike project by Leul Enquanhone.
+- Dataset: FAA Wildlife Strike Database via TidyTuesday.
+- Adapted analysis and additional ROC and AUC analysis
+  by Anjali Bhusal.
 
 ## Thank you
 
